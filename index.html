@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema Disciplinario - U.E. Carlos Gómez Cornejo</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.23/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        :root { --primary: #2c3e50; --secondary: #e74c3c; --accent: #3498db; --success: #27ae60; --light: #f4f7f6; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--light); margin: 0; padding: 20px; }
+        .container { max-width: 1150px; margin: auto; background: white; padding: 25px; border-radius: 12px; box-shadow: 0 5px 15px rgba(0,0,0,0.1); }
+        header { text-align: center; border-bottom: 3px solid var(--primary); margin-bottom: 20px; padding-bottom: 10px; }
+        .admin-panel { background: #ebf2f7; padding: 15px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #d1d9e0; }
+        .form-group { display: grid; grid-template-columns: 1.2fr 1.5fr 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+        input, select, textarea { padding: 12px; border: 1px solid #ccc; border-radius: 5px; font-size: 14px; width: 100%; box-sizing: border-box; }
+        .btn { cursor: pointer; padding: 10px 15px; border: none; border-radius: 5px; font-weight: bold; transition: 0.2s; }
+        .btn-add { background: var(--primary); color: white; width: 100%; margin-top: 10px; font-size: 16px; }
+        .btn-backup { background: #2980b9; color: white; font-size: 12px; }
+        .btn-restore { background: #d35400; color: white; font-size: 12px; }
+        .btn-pdf { background: #8e44ad; color: white; }
+        .search-box { margin: 20px 0; display: flex; gap: 10px; background: #fff3cd; padding: 15px; border-radius: 8px; border: 1px solid #ffeeba; }
+        .search-box input { flex-grow: 1; border: 2px solid #856404; font-size: 16px; }
+        table { width: 100%; border-collapse: collapse; background: white; margin-top: 10px; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #ddd; }
+        th { background: var(--primary); color: white; }
+        .severity-badge { padding: 4px 8px; border-radius: 4px; font-size: 11px; color: white; font-weight: bold; }
+        .Leve { background: #f1c40f; color: black; } .Grave { background: #e67e22; } .Muy-Grave { background: var(--secondary); }
+    </style>
+</head>
+<body onclick="verificarFecha()">
+
+<div class="container">
+    <header>
+        <h1>U.E. PROF. CARLOS GÓMEZ CORNEJO</h1>
+        <p>Control Disciplinario - Gestión 2026</p>
+    </header>
+
+    <div class="no-print">
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-bottom: 10px;">
+            <button class="btn btn-backup" onclick="exportarBackup()">⬇️ Descargar Backup (Sincronizar)</button>
+            <button class="btn btn-restore" onclick="document.getElementById('importBackup').click()">⬆️ Cargar Backup de colega</button>
+            <input type="file" id="importBackup" style="display:none" accept=".json" onchange="importarBackup(this)">
+        </div>
+
+        <div class="admin-panel">
+            <strong>1. Cargar Lista Estudiantil (Excel):</strong> 
+            <input type="file" id="excelInput" accept=".xlsx, .xls, .csv">
+            <span id="countDisplay" style="font-weight: bold; color: var(--success); margin-left: 10px;"></span>
+        </div>
+
+        <div class="admin-panel">
+            <strong>2. Registro de Falta:</strong>
+            <div class="form-group" style="margin-top:10px;">
+                <input type="date" id="faultDate"> 
+                <div>
+                    <input type="text" id="studentName" list="studentList" placeholder="Nombre completo..." autocomplete="off">
+                    <datalist id="studentList"></datalist>
+                </div>
+                <input type="text" id="studentGrade" placeholder="Curso" readonly style="background:#eeeeee;">
+                <select id="faultSeverity">
+                    <option value="Leve">Falta Leve</option>
+                    <option value="Grave">Falta Grave</option>
+                    <option value="Muy Grave">Falta Muy Grave</option>
+                </select>
+            </div>
+            <textarea id="faultDesc" placeholder="Detalle de la falta..." style="height:60px;"></textarea>
+            <button class="btn btn-add" id="btnSave" onclick="saveRecord()">GUARDAR REGISTRO</button>
+        </div>
+
+        <div class="search-box">
+            <input type="text" id="searchInput" onkeyup="filterTable()" placeholder="🔍 BUSCAR PARA REPORTE INDIVIDUAL...">
+            <button class="btn btn-pdf" id="btnExportFiltered" onclick="exportFilteredPDF()" style="display:none;">GENERAR REPORTE OFICIAL</button>
+        </div>
+    </div>
+
+    <table id="recordsTable">
+        <thead>
+            <tr><th>Fecha</th><th>Estudiante</th><th>Curso</th><th>Gravedad</th><th>Descripción</th><th class="no-print">Acciones</th></tr>
+        </thead>
+        <tbody id="tableBody"></tbody>
+    </table>
+</div>
+
+<script>
+    let records = JSON.parse(localStorage.getItem('gomezCornejoRecords')) || [];
+    let studentMasterList = JSON.parse(localStorage.getItem('gomezCornejoStudents')) || [];
+    let editingId = null;
+
+    function verificarFecha() {
+        const inputFecha = document.getElementById('faultDate');
+        if (!inputFecha.value) {
+            const hoy = new Date();
+            const year = hoy.getFullYear();
+            const month = String(hoy.getMonth() + 1).padStart(2, '0');
+            const day = String(hoy.getDate()).padStart(2, '0');
+            inputFecha.value = `${year}-${month}-${day}`;
+        }
+    }
+
+    // --- FUNCIONES DE BACKUP ---
+    function exportarBackup() {
+        if(records.length === 0) return alert("No hay datos para respaldar.");
+        const dataStr = JSON.stringify(records);
+        const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
+        const exportFileDefaultName = 'backup_disciplina_gomez_cornejo.json';
+
+        const linkElement = document.createElement('a');
+        linkElement.setAttribute('href', dataUri);
+        linkElement.setAttribute('download', exportFileDefaultName);
+        linkElement.click();
+    }
+
+    function importarBackup(input) {
+        const file = input.files[0];
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                const importedRecords = JSON.parse(e.target.result);
+                if(confirm(`Se cargarán ${importedRecords.length} registros. ¿Deseas combinar con tus datos actuales?`)) {
+                    // Combinar y eliminar duplicados basados en ID
+                    const combined = [...records, ...importedRecords];
+                    records = Array.from(new Set(combined.map(a => a.id)))
+                                   .map(id => combined.find(a => a.id === id));
+                    
+                    localStorage.setItem('gomezCornejoRecords', JSON.stringify(records));
+                    renderTable();
+                    alert("¡Sincronización exitosa!");
+                }
+            } catch(err) {
+                alert("Archivo de backup no válido.");
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    // --- LÓGICA GENERAL (EXCEL, REGISTRO, ETC) ---
+    document.getElementById('excelInput').addEventListener('change', function(e) {
+        const reader = new FileReader();
+        reader.onload = (event) => {
+            const workbook = XLSX.read(new Uint8Array(event.target.result), {type: 'array'});
+            const jsonData = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {header: 1});
+            studentMasterList = jsonData.slice(1).map(row => ({
+                name: String(row[0] || '').trim(),
+                grade: String(row[1] || '').trim()
+            })).filter(s => s.name.length > 2);
+            localStorage.setItem('gomezCornejoStudents', JSON.stringify(studentMasterList));
+            updateDataList();
+            alert("Lista cargada.");
+        };
+        reader.readAsArrayBuffer(e.target.files[0]);
+    });
+
+    function updateDataList() {
+        const list = document.getElementById('studentList');
+        list.innerHTML = '';
+        studentMasterList.forEach(s => {
+            const opt = document.createElement('option');
+            opt.value = s.name;
+            list.appendChild(opt);
+        });
+        document.getElementById('countDisplay').innerText = studentMasterList.length > 0 ? `(${studentMasterList.length} alumnos)` : "";
+    }
+
+    document.getElementById('studentName').addEventListener('input', function() {
+        const val = this.value.trim().toUpperCase();
+        const found = studentMasterList.find(s => s.name.trim().toUpperCase() === val);
+        document.getElementById('studentGrade').value = found ? found.grade : "";
+    });
+
+    function saveRecord() {
+        const name = document.getElementById('studentName').value;
+        const date = document.getElementById('faultDate').value;
+        const grade = document.getElementById('studentGrade').value;
+        const severity = document.getElementById('faultSeverity').value;
+        const desc = document.getElementById('faultDesc').value;
+
+        if(!name || !desc) return alert("Faltan datos.");
+
+        if(editingId) {
+            records = records.map(r => r.id === editingId ? {id: r.id, date, name, grade, severity, desc} : r);
+            editingId = null;
+            document.getElementById('btnSave').innerText = "GUARDAR REGISTRO";
+        } else {
+            records.push({ id: Date.now(), date, name, grade, severity, desc });
+        }
+        localStorage.setItem('gomezCornejoRecords', JSON.stringify(records));
+        resetForm();
+        renderTable();
+    }
+
+    function resetForm() {
+        document.getElementById('studentName').value = '';
+        document.getElementById('studentGrade').value = '';
+        document.getElementById('faultDesc').value = '';
+        verificarFecha();
+    }
+
+    function renderTable() {
+        const body = document.getElementById('tableBody');
+        body.innerHTML = '';
+        records.sort((a,b) => b.date.localeCompare(a.date)).forEach(r => {
+            body.innerHTML += `<tr>
+                <td>${r.date}</td><td>${r.name}</td><td>${r.grade}</td>
+                <td><span class="severity-badge ${r.severity.replace(' ','-')}">${r.severity}</span></td>
+                <td>${r.desc}</td>
+                <td class="no-print">
+                    <button onclick="prepareEdit(${r.id})" style="background:#f1c40f; border:none; padding:5px; border-radius:3px; cursor:pointer;">✎</button>
+                    <button onclick="deleteRecord(${r.id})" style="background:#e74c3c; color:white; border:none; padding:5px; border-radius:3px; cursor:pointer;">X</button>
+                </td>
+            </tr>`;
+        });
+    }
+
+    function prepareEdit(id) {
+        const r = records.find(rec => rec.id === id);
+        document.getElementById('studentName').value = r.name;
+        document.getElementById('studentGrade').value = r.grade;
+        document.getElementById('faultDate').value = r.date;
+        document.getElementById('faultSeverity').value = r.severity;
+        document.getElementById('faultDesc').value = r.desc;
+        editingId = id;
+        document.getElementById('btnSave').innerText = "ACTUALIZAR CAMBIOS";
+    }
+
+    function deleteRecord(id) {
+        if(confirm("¿Eliminar?")) {
+            records = records.filter(r => r.id !== id);
+            localStorage.setItem('gomezCornejoRecords', JSON.stringify(records));
+            renderTable();
+        }
+    }
+
+    function filterTable() {
+        const val = document.getElementById("searchInput").value.toUpperCase();
+        const rows = document.getElementById("tableBody").getElementsByTagName("tr");
+        let count = 0;
+        for (let row of rows) {
+            const match = row.cells[1].innerText.toUpperCase().includes(val);
+            row.style.display = match ? "" : "none";
+            if(match && val !== "") count++;
+        }
+        document.getElementById('btnExportFiltered').style.display = (count > 0 && val !== "") ? "block" : "none";
+    }
+
+    async function exportFilteredPDF() {
+        const val = document.getElementById("searchInput").value.toUpperCase();
+        const filtered = records.filter(r => r.name.toUpperCase().includes(val));
+        if(filtered.length === 0) return;
+
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        const pageWidth = doc.internal.pageSize.getWidth();
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(16);
+        doc.text("REPORTE DISCIPLINARIO INDIVIDUAL", pageWidth / 2, 20, { align: "center" });
+        doc.setFontSize(12);
+        doc.text("U.E. PROF. CARLOS GÓMEZ CORNEJO", pageWidth / 2, 28, { align: "center" });
+
+        doc.setFont("helvetica", "normal");
+        doc.text(`Estudiante: ${filtered[0].name}`, 14, 40);
+        doc.text(`Curso: ${filtered[0].grade}`, 14, 46);
+        doc.text(`Fecha de emisión: ${new Date().toLocaleDateString()}`, 14, 52);
+
+        doc.autoTable({
+            head: [['Fecha', 'Gravedad', 'Descripción']],
+            body: filtered.map(r => [r.date, r.severity, r.desc]),
+            startY: 60,
+            headStyles: { fillColor: [44, 62, 80] }
+        });
+
+        const finalY = doc.lastAutoTable.finalY + 35;
+        doc.line(30, finalY, 85, finalY);
+        doc.line(125, finalY, 180, finalY);
+        doc.setFontSize(10);
+        doc.text("Comisión Disciplinaria", 57, finalY + 5, { align: "center" });
+        doc.text("Padre / Madre / Tutor", 152, finalY + 5, { align: "center" });
+
+        doc.save(`Reporte_${filtered[0].name}.pdf`);
+    }
+
+    verificarFecha();
+    updateDataList();
+    renderTable();
+</script>
+</body>
+</html>
